@@ -19,6 +19,15 @@
     return "gemini";
   }
 
+  function isNewChatUrl(url) {
+    try {
+      const path = new URL(url).pathname.replace(/\/+$/, "");
+      return path === "" || path === "/app" || path === "/new" || path === "/chat";
+    } catch {
+      return false;
+    }
+  }
+
   function isPageDark() {
     const html = document.documentElement;
     const body = document.body;
@@ -166,12 +175,14 @@
   function scrapeCurrentChat() {
     let inTok = 0;
     let outTok = 0;
+    let turnsCount = 0;
 
     if (PLATFORM === "gemini") {
-      const userNodes = document.querySelectorAll("user-query, .user-query-container, [data-test-id='user-query']");
+      const userNodes = dedupeNodes(document.querySelectorAll("user-query, .user-query-container, [data-test-id='user-query']"));
       const modelNodes = document.querySelectorAll("model-response, message-content");
 
-      dedupeNodes(userNodes).forEach(node => {
+      turnsCount = userNodes.length;
+      userNodes.forEach(node => {
         inTok += estimateTokens(node.innerText || "");
       });
 
@@ -202,6 +213,7 @@
         modelNodes = turns.filter((_, i) => i % 2 === 1);
       }
 
+      turnsCount = Math.max(userNodes.length, modelNodes.length);
       userNodes.forEach(node => { inTok += estimateTokens(node.innerText || ""); });
       modelNodes.forEach(node => { outTok += estimateTokens(node.innerText || ""); });
     } else if (PLATFORM === "claude") {
@@ -210,11 +222,12 @@
         document.querySelectorAll(".font-claude-message, .font-claude-response, [data-is-streaming]")
       );
 
+      turnsCount = userNodes.length;
       userNodes.forEach(node => { inTok += estimateTokens(node.innerText || ""); });
       modelNodes.forEach(node => { outTok += estimateTokens(node.innerText || ""); });
     }
 
-    return { inTok, outTok };
+    return { inTok, outTok, turnsCount };
   }
 
   function loadEvents() {
@@ -416,13 +429,17 @@
       root.classList.toggle("gtm-dark", isPageDark());
     }
 
-    if (location.href !== lastUrl) {
-      lastUrl = location.href;
-      baselineSet = false;
-      prevChatStats = { inTok: 0, outTok: 0 };
-    }
-
     const chat = scrapeCurrentChat();
+
+    if (location.href !== lastUrl) {
+      const fromNewChat = isNewChatUrl(lastUrl);
+      lastUrl = location.href;
+      // 如果是从空白新对话刚发出第一轮对话触发的 URL 跳变，保留基线让首轮正常计入 5h 窗口
+      if (!(fromNewChat && chat.turnsCount <= 1)) {
+        baselineSet = false;
+        prevChatStats = { inTok: 0, outTok: 0 };
+      }
+    }
 
     if (!baselineSet) {
       prevChatStats = { inTok: chat.inTok, outTok: chat.outTok };
