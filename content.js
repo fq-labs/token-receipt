@@ -19,6 +19,34 @@
     return "gemini";
   }
 
+  function isPageDark() {
+    const html = document.documentElement;
+    const body = document.body;
+    if (
+      html.classList.contains("dark") ||
+      html.getAttribute("data-theme") === "dark" ||
+      body?.getAttribute("data-theme") === "dark"
+    ) {
+      return true;
+    }
+    if (
+      html.classList.contains("light") ||
+      html.getAttribute("data-theme") === "light" ||
+      body?.getAttribute("data-theme") === "light"
+    ) {
+      return false;
+    }
+    const bg = (body && getComputedStyle(body).backgroundColor) || getComputedStyle(html).backgroundColor;
+    const match = bg && bg.match(/\d+/g);
+    if (match && match.length >= 3) {
+      const [r, g, b, a] = match.map(Number);
+      if (a !== 0) {
+        return 0.299 * r + 0.587 * g + 0.114 * b < 128;
+      }
+    }
+    return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+  }
+
   const PLATFORM = detectPlatform();
 
   const DEFAULT_CONFIG = {
@@ -382,6 +410,11 @@
 
   function tick() {
     mountUI();
+
+    const root = document.getElementById("gtm-root");
+    if (root) {
+      root.classList.toggle("gtm-dark", isPageDark());
+    }
 
     if (location.href !== lastUrl) {
       lastUrl = location.href;
