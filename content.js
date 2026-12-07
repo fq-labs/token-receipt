@@ -1,9 +1,4 @@
 (() => {
-  const STORAGE_KEY = "gtm_5h_events_v2";
-  const TIER_KEY = "gtm_pricing_tier_v2";
-  const POS_KEY = "gtm_pos_v1";
-  const PRICING_CACHE_KEY = "gtm_remote_pricing_v1";
-
   const WINDOW_MS = 5 * 60 * 60 * 1000;
   const SYNC_INTERVAL_MS = 24 * 60 * 60 * 1000;
   const PRICING_URL = "https://cdn.jsdelivr.net/gh/fq-labs/token-receipt@main/pricing.json";
@@ -19,10 +14,55 @@
     return "gemini";
   }
 
+  const PLATFORM = detectPlatform();
+  const EVENTS_KEY = `tr_5h_events_${PLATFORM}`;
+  const TIER_KEY = `tr_tier_${PLATFORM}`;
+  const POS_KEY = "tr_pos_v1";
+  const PRICING_CACHE_KEY = "tr_remote_pricing_v1";
+
+  const hasChromeStorage = typeof chrome !== "undefined" && !!chrome.storage?.local;
+
+  // 统一本地存储封装：优先使用 chrome.storage.local（不受网站清缓存或 localStorage 配额影响，支持多标签页实时同步）
+  function storageGet(keys) {
+    return new Promise((resolve) => {
+      if (hasChromeStorage) {
+        try {
+          chrome.storage.local.get(keys, (res) => resolve(res || {}));
+          return;
+        } catch {}
+      }
+      const out = {};
+      keys.forEach((k) => {
+        try {
+          const raw = localStorage.getItem(k);
+          if (raw !== null) out[k] = JSON.parse(raw);
+        } catch {}
+      });
+      resolve(out);
+    });
+  }
+
+  function storageSet(obj) {
+    return new Promise((resolve) => {
+      if (hasChromeStorage) {
+        try {
+          chrome.storage.local.set(obj, () => resolve());
+          return;
+        } catch {}
+      }
+      Object.entries(obj).forEach(([k, v]) => {
+        try {
+          localStorage.setItem(k, JSON.stringify(v));
+        } catch {}
+      });
+      resolve();
+    });
+  }
+
   function isNewChatUrl(url) {
     try {
       const path = new URL(url).pathname.replace(/\/+$/, "");
-      return path === "" || path === "/app" || path === "/new" || path === "/chat";
+      return /^(\/u\/\d+)?(\/(app|new|chat))?$/.test(path);
     } catch {
       return false;
     }
@@ -56,8 +96,6 @@
     return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
   }
 
-  const PLATFORM = detectPlatform();
-
   const DEFAULT_CONFIG = {
     pricing_version: "2026.12.07",
     latest_ext_version: EXT_VERSION,
@@ -81,30 +119,28 @@
 
   const PLATFORM_NAMES = { gemini: "Gemini", chatgpt: "ChatGPT", claude: "Claude" };
 
-  let activeConfig = loadCachedConfig();
-  let currentTier = getValidTier();
+  let activeConfig = DEFAULT_CONFIG;
+  let currentTier = Object.keys(DEFAULT_CONFIG.platforms[PLATFORM])[0];
+  let cachedEvents = [];
+  let savedPos = null;
   let lastUrl = location.href;
   let baselineSet = false;
   let prevChatStats = { inTok: 0, outTok: 0 };
+  let isWritingEvents = false;
 
-  function loadCachedConfig() {
-    try {
-      const cached = JSON.parse(localStorage.getItem(PRICING_CACHE_KEY));
-      if (cached && cached.data && cached.data.platforms?.[PLATFORM]) {
-        return cached.data;
-      }
-    } catch {}
-    return DEFAULT_CONFIG;
+  function pruneEvents(events) {
+    if (!Array.isArray(events)) return [];
+    const cutoff = Date.now() - WINDOW_MS;
+    return events.filter((e) => e && typeof e.t === "number" && e.t > cutoff);
   }
 
   function getPlatformPricing() {
     return activeConfig.platforms?.[PLATFORM] || DEFAULT_CONFIG.platforms[PLATFORM];
   }
 
-  function getValidTier() {
+  function resolveValidTier(candidate) {
     const pricing = getPlatformPricing();
-    const saved = localStorage.getItem(TIER_KEY);
-    if (saved && pricing[saved]) return saved;
+    if (candidate && pricing[candidate]) return candidate;
     return Object.keys(pricing)[0];
   }
 
@@ -119,19 +155,18 @@
     return false;
   }
 
-  async function syncRemotePricing() {
+  async function syncRemotePricing(cachedPricing) {
     try {
-      const cached = JSON.parse(localStorage.getItem(PRICING_CACHE_KEY) || "null");
-      if (cached && Date.now() - cached.fetchedAt < SYNC_INTERVAL_MS) {
+      if (cachedPricing && Date.now() - cachedPricing.fetchedAt < SYNC_INTERVAL_MS) {
         return;
       }
       const res = await fetch(PRICING_URL, { cache: "no-store" });
       if (!res.ok) return;
       const data = await res.json();
       if (data && data.platforms && data.platforms[PLATFORM]) {
-        localStorage.setItem(PRICING_CACHE_KEY, JSON.stringify({ fetchedAt: Date.now(), data }));
+        await storageSet({ [PRICING_CACHE_KEY]: { fetchedAt: Date.now(), data } });
         activeConfig = data;
-        currentTier = getValidTier();
+        currentTier = resolveValidTier(currentTier);
         refreshPricingDropdown();
         updateHeaderStatus();
         tick();
@@ -169,7 +204,7 @@
 
   function dedupeNodes(nodeList) {
     const arr = Array.from(nodeList);
-    return arr.filter(node => !arr.some(other => other !== node && other.contains(node)));
+    return arr.filter((node) => !arr.some((other) => other !== node && other.contains(node)));
   }
 
   function scrapeCurrentChat() {
@@ -182,17 +217,17 @@
       const modelNodes = document.querySelectorAll("model-response, message-content");
 
       turnsCount = userNodes.length;
-      userNodes.forEach(node => {
+      userNodes.forEach((node) => {
         inTok += estimateTokens(node.innerText || "");
       });
 
-      const filteredModelNodes = Array.from(modelNodes).filter(node => {
+      const filteredModelNodes = Array.from(modelNodes).filter((node) => {
         if (node.tagName.toLowerCase() === "message-content") {
           return !node.closest("model-response");
         }
         return true;
       });
-      dedupeNodes(filteredModelNodes).forEach(node => {
+      dedupeNodes(filteredModelNodes).forEach((node) => {
         outTok += estimateTokens(node.innerText || "");
       });
     } else if (PLATFORM === "chatgpt") {
@@ -214,8 +249,8 @@
       }
 
       turnsCount = Math.max(userNodes.length, modelNodes.length);
-      userNodes.forEach(node => { inTok += estimateTokens(node.innerText || ""); });
-      modelNodes.forEach(node => { outTok += estimateTokens(node.innerText || ""); });
+      userNodes.forEach((node) => { inTok += estimateTokens(node.innerText || ""); });
+      modelNodes.forEach((node) => { outTok += estimateTokens(node.innerText || ""); });
     } else if (PLATFORM === "claude") {
       const userNodes = dedupeNodes(document.querySelectorAll("[data-testid='user-message']"));
       const modelNodes = dedupeNodes(
@@ -223,40 +258,36 @@
       );
 
       turnsCount = userNodes.length;
-      userNodes.forEach(node => { inTok += estimateTokens(node.innerText || ""); });
-      modelNodes.forEach(node => { outTok += estimateTokens(node.innerText || ""); });
+      userNodes.forEach((node) => { inTok += estimateTokens(node.innerText || ""); });
+      modelNodes.forEach((node) => { outTok += estimateTokens(node.innerText || ""); });
     }
 
     return { inTok, outTok, turnsCount };
   }
 
-  function loadEvents() {
+  async function recordDelta(deltaIn, deltaOut) {
+    if (deltaIn <= 0 && deltaOut <= 0) return;
+    const entry = { t: Date.now(), inTok: deltaIn, outTok: deltaOut };
+    cachedEvents = pruneEvents([...cachedEvents, entry]);
+    if (isWritingEvents) return;
+    isWritingEvents = true;
     try {
-      const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
-      const cutoff = Date.now() - WINDOW_MS;
-      return raw.filter(e => e.t > cutoff);
-    } catch {
-      return [];
+      const res = await storageGet([EVENTS_KEY]);
+      const latest = pruneEvents(res[EVENTS_KEY] || []);
+      latest.push(entry);
+      cachedEvents = latest;
+      await storageSet({ [EVENTS_KEY]: latest });
+    } finally {
+      isWritingEvents = false;
     }
   }
 
-  function saveEvents(events) {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(events));
-  }
-
-  function recordDelta(deltaIn, deltaOut) {
-    if (deltaIn <= 0 && deltaOut <= 0) return;
-    const events = loadEvents();
-    events.push({ t: Date.now(), inTok: deltaIn, outTok: deltaOut });
-    saveEvents(events);
-  }
-
   function get5hTotals() {
-    const events = loadEvents();
-    return events.reduce(
+    cachedEvents = pruneEvents(cachedEvents);
+    return cachedEvents.reduce(
       (acc, e) => {
-        acc.inTok += e.inTok;
-        acc.outTok += e.outTok;
+        acc.inTok += e.inTok || 0;
+        acc.outTok += e.outTok || 0;
         return acc;
       },
       { inTok: 0, outTok: 0 }
@@ -269,22 +300,23 @@
     panel.classList.toggle("open-right", rect.left < 280);
   }
 
+  function applyPosition(root, pos) {
+    if (pos && typeof pos.left === "number" && typeof pos.top === "number") {
+      root.style.left = Math.min(Math.max(8, pos.left), window.innerWidth - 150) + "px";
+      root.style.top = Math.min(Math.max(8, pos.top), window.innerHeight - 44) + "px";
+      root.style.right = "auto";
+      root.style.bottom = "auto";
+    }
+  }
+
   function enableDrag(root, handles, panel) {
-    try {
-      const saved = JSON.parse(localStorage.getItem(POS_KEY));
-      if (saved && typeof saved.left === "number" && typeof saved.top === "number") {
-        root.style.left = Math.min(Math.max(8, saved.left), window.innerWidth - 150) + "px";
-        root.style.top = Math.min(Math.max(8, saved.top), window.innerHeight - 44) + "px";
-        root.style.right = "auto";
-        root.style.bottom = "auto";
-      }
-    } catch {}
+    applyPosition(root, savedPos);
 
     let isDragging = false;
     let hasMoved = false;
     let startX = 0, startY = 0, origLeft = 0, origTop = 0;
 
-    handles.forEach(handle => {
+    handles.forEach((handle) => {
       handle.addEventListener("mousedown", (e) => {
         if (e.button !== 0) return;
         if (e.target.closest("a, button, select")) return;
@@ -320,7 +352,8 @@
       isDragging = false;
       if (hasMoved) {
         const rect = root.getBoundingClientRect();
-        localStorage.setItem(POS_KEY, JSON.stringify({ left: rect.left, top: rect.top }));
+        savedPos = { left: rect.left, top: rect.top };
+        storageSet({ [POS_KEY]: savedPos });
       }
     });
 
@@ -411,14 +444,42 @@
 
     tierSelect.addEventListener("change", (e) => {
       currentTier = e.target.value;
-      localStorage.setItem(TIER_KEY, currentTier);
+      storageSet({ [TIER_KEY]: currentTier });
       tick();
     });
 
-    resetBtn.addEventListener("click", () => {
-      saveEvents([]);
+    resetBtn.addEventListener("click", async () => {
+      cachedEvents = [];
+      await storageSet({ [EVENTS_KEY]: [] });
       tick();
     });
+  }
+
+  function renderMetrics(chat) {
+    const totalChatTok = chat.inTok + chat.outTok;
+    const chatCost = calcCost(chat.inTok, chat.outTok);
+
+    const w5h = get5hTotals();
+    const total5hTok = w5h.inTok + w5h.outTok;
+    const cost5h = calcCost(w5h.inTok, w5h.outTok);
+
+    const pillTokEl = document.getElementById("gtm-pill-tok");
+    const pillCostEl = document.getElementById("gtm-pill-cost");
+
+    // 空白新页面时，胶囊直接展示 5 小时累计值，避免视觉上误以为清零
+    if (totalChatTok === 0 && total5hTok > 0) {
+      pillTokEl.textContent = `5h: ~${formatNum(total5hTok)} tok`;
+      pillCostEl.textContent = `≈ ${formatUsd(cost5h)}`;
+    } else {
+      pillTokEl.textContent = `~${formatNum(totalChatTok)} tok`;
+      pillCostEl.textContent = `≈ ${formatUsd(chatCost)}`;
+    }
+
+    document.getElementById("gtm-chat-io").textContent = `${formatNum(chat.inTok)} / ${formatNum(chat.outTok)}`;
+    document.getElementById("gtm-chat-cost").textContent = formatUsd(chatCost);
+
+    document.getElementById("gtm-5h-tok").textContent = formatNum(total5hTok);
+    document.getElementById("gtm-5h-cost").textContent = formatUsd(cost5h);
   }
 
   function tick() {
@@ -434,7 +495,6 @@
     if (location.href !== lastUrl) {
       const fromNewChat = isNewChatUrl(lastUrl);
       lastUrl = location.href;
-      // 如果是从空白新对话刚发出第一轮对话触发的 URL 跳变，保留基线让首轮正常计入 5h 窗口
       if (!(fromNewChat && chat.turnsCount <= 1)) {
         baselineSet = false;
         prevChatStats = { inTok: 0, outTok: 0 };
@@ -448,29 +508,43 @@
       const deltaIn = Math.max(0, chat.inTok - prevChatStats.inTok);
       const deltaOut = Math.max(0, chat.outTok - prevChatStats.outTok);
       if (deltaIn > 0 || deltaOut > 0) {
-        recordDelta(deltaIn, deltaOut);
         prevChatStats = { inTok: chat.inTok, outTok: chat.outTok };
+        recordDelta(deltaIn, deltaOut);
       }
     }
 
-    const totalChatTok = chat.inTok + chat.outTok;
-    const chatCost = calcCost(chat.inTok, chat.outTok);
-
-    const w5h = get5hTotals();
-    const total5hTok = w5h.inTok + w5h.outTok;
-    const cost5h = calcCost(w5h.inTok, w5h.outTok);
-
-    document.getElementById("gtm-pill-tok").textContent = `~${formatNum(totalChatTok)} tok`;
-    document.getElementById("gtm-pill-cost").textContent = `≈ ${formatUsd(chatCost)}`;
-
-    document.getElementById("gtm-chat-io").textContent = `${formatNum(chat.inTok)} / ${formatNum(chat.outTok)}`;
-    document.getElementById("gtm-chat-cost").textContent = formatUsd(chatCost);
-
-    document.getElementById("gtm-5h-tok").textContent = formatNum(total5hTok);
-    document.getElementById("gtm-5h-cost").textContent = formatUsd(cost5h);
+    renderMetrics(chat);
   }
 
-  setInterval(tick, 1500);
-  tick();
-  syncRemotePricing();
+  async function init() {
+    const stored = await storageGet([EVENTS_KEY, TIER_KEY, POS_KEY, PRICING_CACHE_KEY]);
+
+    if (stored[PRICING_CACHE_KEY]?.data?.platforms?.[PLATFORM]) {
+      activeConfig = stored[PRICING_CACHE_KEY].data;
+    }
+    currentTier = resolveValidTier(stored[TIER_KEY]);
+    cachedEvents = pruneEvents(stored[EVENTS_KEY] || []);
+    savedPos = stored[POS_KEY] || null;
+
+    if (hasChromeStorage && chrome.storage.onChanged) {
+      chrome.storage.onChanged.addListener((changes, area) => {
+        if (area !== "local") return;
+        if (changes[EVENTS_KEY]) {
+          cachedEvents = pruneEvents(changes[EVENTS_KEY].newValue || []);
+          renderMetrics(scrapeCurrentChat());
+        }
+        if (changes[TIER_KEY]?.newValue) {
+          currentTier = resolveValidTier(changes[TIER_KEY].newValue);
+          refreshPricingDropdown();
+          renderMetrics(scrapeCurrentChat());
+        }
+      });
+    }
+
+    tick();
+    setInterval(tick, 1500);
+    syncRemotePricing(stored[PRICING_CACHE_KEY]);
+  }
+
+  init();
 })();

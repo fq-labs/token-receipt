@@ -3,6 +3,7 @@
   "name": "TokenReceipt",
   "version": "0.2.0",
   "description": "100% local real-time token estimator and equivalent API cost tracker for Gemini, ChatGPT, and Claude.",
+  "permissions": ["storage"],
   "content_scripts": [
     {
       "matches": [
