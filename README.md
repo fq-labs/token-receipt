@@ -8,7 +8,7 @@ AI subscriptions hide actual usage behind vague percentage bars and rolling 5-ho
 - **Real-time Token Estimation:** Tracks input/output tokens in the current chat (supports English & CJK).
 - **Equivalent API Value:** Converts usage into USD based on official API rates (switchable tiers per platform).
 - **Rolling 5-Hour Window:** Tracks cumulative usage over the last 5 hours to benchmark against official quota resets.
-- **Draggable & Translucent UI:** Minimalist floating pill that stays out of your way and remembers its position.
+- **Draggable & Translucent UI:** Minimalist frosted-glass pill and panel that can be dragged anywhere and remembers its position.
 - **100% Local & Private:** Zero backend, zero analytics, zero chat data leaves your browser. The only optional network request is a daily read-only fetch of `pricing.json` from this repo to keep API rates current.
 
 ## Installation (Developer Mode)

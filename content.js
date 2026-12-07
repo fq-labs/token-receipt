@@ -5,7 +5,7 @@
   const PRICING_CACHE_KEY = "gtm_remote_pricing_v1";
 
   const WINDOW_MS = 5 * 60 * 60 * 1000;
-  const SYNC_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24小时自动同步一次
+  const SYNC_INTERVAL_MS = 24 * 60 * 60 * 1000;
   const PRICING_URL = "https://cdn.jsdelivr.net/gh/fq-labs/token-receipt@main/pricing.json";
   const ISSUE_URL = "https://github.com/fq-labs/token-receipt/issues/new?title=Pricing%20Update%20Request";
 
@@ -21,7 +21,6 @@
 
   const PLATFORM = detectPlatform();
 
-  // 离线兜底默认配置
   const DEFAULT_CONFIG = {
     pricing_version: "2026.12.07",
     latest_ext_version: EXT_VERSION,
@@ -45,7 +44,6 @@
 
   const PLATFORM_NAMES = { gemini: "Gemini", chatgpt: "ChatGPT", claude: "Claude" };
 
-  // 读取本地缓存的远程配置
   let activeConfig = loadCachedConfig();
   let currentTier = getValidTier();
   let lastUrl = location.href;
@@ -84,7 +82,6 @@
     return false;
   }
 
-  // 静默同步 GitHub pricing.json（每 24 小时一次）
   async function syncRemotePricing() {
     try {
       const cached = JSON.parse(localStorage.getItem(PRICING_CACHE_KEY) || "null");
@@ -102,9 +99,7 @@
         updateHeaderStatus();
         tick();
       }
-    } catch {
-      // 断网或拉取失败时静默使用本地兜底配置
-    }
+    } catch {}
   }
 
   function estimateTokens(text) {
@@ -135,6 +130,11 @@
     return "$" + val.toFixed(3);
   }
 
+  function dedupeNodes(nodeList) {
+    const arr = Array.from(nodeList);
+    return arr.filter(node => !arr.some(other => other !== node && other.contains(node)));
+  }
+
   function scrapeCurrentChat() {
     let inTok = 0;
     let outTok = 0;
@@ -143,7 +143,7 @@
       const userNodes = document.querySelectorAll("user-query, .user-query-container, [data-test-id='user-query']");
       const modelNodes = document.querySelectorAll("model-response, message-content");
 
-      userNodes.forEach(node => {
+      dedupeNodes(userNodes).forEach(node => {
         inTok += estimateTokens(node.innerText || "");
       });
 
@@ -153,25 +153,37 @@
         }
         return true;
       });
-      filteredModelNodes.forEach(node => {
+      dedupeNodes(filteredModelNodes).forEach(node => {
         outTok += estimateTokens(node.innerText || "");
       });
     } else if (PLATFORM === "chatgpt") {
-      const userNodes = document.querySelectorAll("[data-message-author-role='user']");
-      const modelNodes = document.querySelectorAll("[data-message-author-role='assistant']");
+      let userNodes = dedupeNodes(
+        document.querySelectorAll(
+          "[data-message-author-role='user'], [data-turn='user'], [data-dil-prompt], [data-dil-user-message]"
+        )
+      );
+      let modelNodes = dedupeNodes(
+        document.querySelectorAll(
+          "[data-message-author-role='assistant'], [data-turn='assistant'], [data-dil-response]"
+        )
+      );
+
+      if (userNodes.length === 0 && modelNodes.length === 0) {
+        const turns = Array.from(document.querySelectorAll("article[data-testid^='conversation-turn-'], main article"));
+        userNodes = turns.filter((_, i) => i % 2 === 0);
+        modelNodes = turns.filter((_, i) => i % 2 === 1);
+      }
 
       userNodes.forEach(node => { inTok += estimateTokens(node.innerText || ""); });
       modelNodes.forEach(node => { outTok += estimateTokens(node.innerText || ""); });
     } else if (PLATFORM === "claude") {
-      const userNodes = document.querySelectorAll("[data-testid='user-message']");
-      const modelNodes = document.querySelectorAll(".font-claude-message, .font-claude-response, [data-is-streaming]");
+      const userNodes = dedupeNodes(document.querySelectorAll("[data-testid='user-message']"));
+      const modelNodes = dedupeNodes(
+        document.querySelectorAll(".font-claude-message, .font-claude-response, [data-is-streaming]")
+      );
 
       userNodes.forEach(node => { inTok += estimateTokens(node.innerText || ""); });
-
-      const uniqueModelNodes = Array.from(modelNodes).filter(
-        node => !Array.from(modelNodes).some(other => other !== node && other.contains(node))
-      );
-      uniqueModelNodes.forEach(node => { outTok += estimateTokens(node.innerText || ""); });
+      modelNodes.forEach(node => { outTok += estimateTokens(node.innerText || ""); });
     }
 
     return { inTok, outTok };
@@ -210,12 +222,18 @@
     );
   }
 
-  function enableDrag(root, handle) {
+  function updatePanelDirection(root, panel) {
+    const rect = root.getBoundingClientRect();
+    panel.classList.toggle("open-down", rect.top < 260);
+    panel.classList.toggle("open-right", rect.left < 280);
+  }
+
+  function enableDrag(root, handles, panel) {
     try {
       const saved = JSON.parse(localStorage.getItem(POS_KEY));
       if (saved && typeof saved.left === "number" && typeof saved.top === "number") {
-        root.style.left = Math.min(Math.max(8, saved.left), window.innerWidth - 140) + "px";
-        root.style.top = Math.min(Math.max(8, saved.top), window.innerHeight - 40) + "px";
+        root.style.left = Math.min(Math.max(8, saved.left), window.innerWidth - 150) + "px";
+        root.style.top = Math.min(Math.max(8, saved.top), window.innerHeight - 44) + "px";
         root.style.right = "auto";
         root.style.bottom = "auto";
       }
@@ -225,16 +243,19 @@
     let hasMoved = false;
     let startX = 0, startY = 0, origLeft = 0, origTop = 0;
 
-    handle.addEventListener("mousedown", (e) => {
-      if (e.button !== 0) return;
-      isDragging = true;
-      hasMoved = false;
-      const rect = root.getBoundingClientRect();
-      startX = e.clientX;
-      startY = e.clientY;
-      origLeft = rect.left;
-      origTop = rect.top;
-      e.preventDefault();
+    handles.forEach(handle => {
+      handle.addEventListener("mousedown", (e) => {
+        if (e.button !== 0) return;
+        if (e.target.closest("a, button, select")) return;
+        isDragging = true;
+        hasMoved = false;
+        const rect = root.getBoundingClientRect();
+        startX = e.clientX;
+        startY = e.clientY;
+        origLeft = rect.left;
+        origTop = rect.top;
+        e.preventDefault();
+      });
     });
 
     window.addEventListener("mousemove", (e) => {
@@ -249,6 +270,7 @@
         root.style.top = newTop + "px";
         root.style.right = "auto";
         root.style.bottom = "auto";
+        updatePanelDirection(root, panel);
       }
     });
 
@@ -294,7 +316,7 @@
     root.id = "gtm-root";
     root.innerHTML = `
       <div id="gtm-panel">
-        <div class="gtm-header">
+        <div class="gtm-header" id="gtm-panel-header" title="Drag to move">
           <span>TokenReceipt · ${PLATFORM_NAMES[PLATFORM]}</span>
           <span id="gtm-status"></span>
         </div>
@@ -333,13 +355,16 @@
 
     const pill = document.getElementById("gtm-pill");
     const panel = document.getElementById("gtm-panel");
+    const panelHeader = document.getElementById("gtm-panel-header");
     const tierSelect = document.getElementById("gtm-tier");
     const resetBtn = document.getElementById("gtm-reset");
 
-    const didDrag = enableDrag(root, pill);
+    const didDrag = enableDrag(root, [pill, panelHeader], panel);
+    updatePanelDirection(root, panel);
 
     pill.addEventListener("click", () => {
       if (didDrag()) return;
+      updatePanelDirection(root, panel);
       panel.classList.toggle("open");
     });
 
