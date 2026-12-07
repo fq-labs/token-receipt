@@ -1,6 +1,6 @@
 {
   "pricing_version": "2026.12.07",
-  "latest_ext_version": "0.2.0",
+  "latest_ext_version": "0.2.1",
   "release_url": "https://github.com/fq-labs/token-receipt/releases",
   "platforms": {
     "gemini": {

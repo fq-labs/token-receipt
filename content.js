@@ -1,10 +1,11 @@
 (() => {
-  const WINDOW_MS = 5 * 60 * 60 * 1000;
+  const WINDOW_5H_MS = 5 * 60 * 60 * 1000;
+  const WINDOW_7D_MS = 7 * 24 * 60 * 60 * 1000;
   const SYNC_INTERVAL_MS = 24 * 60 * 60 * 1000;
   const PRICING_URL = "https://cdn.jsdelivr.net/gh/fq-labs/token-receipt@main/pricing.json";
   const ISSUE_URL = "https://github.com/fq-labs/token-receipt/issues/new?title=Pricing%20Update%20Request";
 
-  const EXT_VERSION = chrome.runtime?.getManifest?.()?.version || "0.2.0";
+  const EXT_VERSION = chrome.runtime?.getManifest?.()?.version || "0.2.1";
 
   function detectPlatform() {
     const host = location.hostname;
@@ -15,6 +16,7 @@
   }
 
   const PLATFORM = detectPlatform();
+  // 保持与 v0.2.0 相同的 storage key，升级后无损保留已有记录，仅将保留期延长至 7 天
   const EVENTS_KEY = `tr_5h_events_${PLATFORM}`;
   const TIER_KEY = `tr_tier_${PLATFORM}`;
   const POS_KEY = "tr_pos_v1";
@@ -130,7 +132,7 @@
 
   function pruneEvents(events) {
     if (!Array.isArray(events)) return [];
-    const cutoff = Date.now() - WINDOW_MS;
+    const cutoff = Date.now() - WINDOW_7D_MS;
     return events.filter((e) => e && typeof e.t === "number" && e.t > cutoff);
   }
 
@@ -282,12 +284,15 @@
     }
   }
 
-  function get5hTotals() {
+  function getWindowTotals(windowMs) {
     cachedEvents = pruneEvents(cachedEvents);
+    const cutoff = Date.now() - windowMs;
     return cachedEvents.reduce(
       (acc, e) => {
-        acc.inTok += e.inTok || 0;
-        acc.outTok += e.outTok || 0;
+        if (e.t > cutoff) {
+          acc.inTok += e.inTok || 0;
+          acc.outTok += e.outTok || 0;
+        }
         return acc;
       },
       { inTok: 0, outTok: 0 }
@@ -296,7 +301,7 @@
 
   function updatePanelDirection(root, panel) {
     const rect = root.getBoundingClientRect();
-    panel.classList.toggle("open-down", rect.top < 260);
+    panel.classList.toggle("open-down", rect.top < 320);
     panel.classList.toggle("open-right", rect.left < 280);
   }
 
@@ -403,9 +408,13 @@
         <div class="gtm-row"><span>Total Tokens</span><span class="gtm-val" id="gtm-5h-tok">0</span></div>
         <div class="gtm-row"><span>Est. API Value</span><span class="gtm-val gtm-cost" id="gtm-5h-cost">$0.00</span></div>
 
+        <div class="gtm-section-title">Rolling 7-Day Window</div>
+        <div class="gtm-row"><span>Total Tokens</span><span class="gtm-val" id="gtm-7d-tok">0</span></div>
+        <div class="gtm-row"><span>Est. API Value</span><span class="gtm-val gtm-cost" id="gtm-7d-cost">$0.00</span></div>
+
         <div class="gtm-footer">
           <select id="gtm-tier" class="gtm-select"></select>
-          <button id="gtm-reset" class="gtm-btn">Reset 5h</button>
+          <button id="gtm-reset" class="gtm-btn" title="Clear local 5h & 7d history">Reset</button>
         </div>
 
         <div class="gtm-meta">
@@ -459,17 +468,24 @@
     const totalChatTok = chat.inTok + chat.outTok;
     const chatCost = calcCost(chat.inTok, chat.outTok);
 
-    const w5h = get5hTotals();
+    const w5h = getWindowTotals(WINDOW_5H_MS);
     const total5hTok = w5h.inTok + w5h.outTok;
     const cost5h = calcCost(w5h.inTok, w5h.outTok);
+
+    const w7d = getWindowTotals(WINDOW_7D_MS);
+    const total7dTok = w7d.inTok + w7d.outTok;
+    const cost7d = calcCost(w7d.inTok, w7d.outTok);
 
     const pillTokEl = document.getElementById("gtm-pill-tok");
     const pillCostEl = document.getElementById("gtm-pill-cost");
 
-    // 空白新页面时，胶囊直接展示 5 小时累计值，避免视觉上误以为清零
+    // 空白新页面时，胶囊优先展示 5h 累计，若 5h 已过期则自动回退展示 7d 累计，避免满屏 0
     if (totalChatTok === 0 && total5hTok > 0) {
       pillTokEl.textContent = `5h: ~${formatNum(total5hTok)} tok`;
       pillCostEl.textContent = `≈ ${formatUsd(cost5h)}`;
+    } else if (totalChatTok === 0 && total7dTok > 0) {
+      pillTokEl.textContent = `7d: ~${formatNum(total7dTok)} tok`;
+      pillCostEl.textContent = `≈ ${formatUsd(cost7d)}`;
     } else {
       pillTokEl.textContent = `~${formatNum(totalChatTok)} tok`;
       pillCostEl.textContent = `≈ ${formatUsd(chatCost)}`;
@@ -480,6 +496,9 @@
 
     document.getElementById("gtm-5h-tok").textContent = formatNum(total5hTok);
     document.getElementById("gtm-5h-cost").textContent = formatUsd(cost5h);
+
+    document.getElementById("gtm-7d-tok").textContent = formatNum(total7dTok);
+    document.getElementById("gtm-7d-cost").textContent = formatUsd(cost7d);
   }
 
   function tick() {
