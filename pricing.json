@@ -1,0 +1,20 @@
+{
+  "pricing_version": "2026.12.07",
+  "latest_ext_version": "0.2.0",
+  "release_url": "https://github.com/fq-labs/token-receipt/releases",
+  "platforms": {
+    "gemini": {
+      "pro": { "label": "Pro API ($2/$10)", "input": 2.0, "output": 10.0 },
+      "flash": { "label": "Flash API ($0.3/$2.5)", "input": 0.3, "output": 2.5 }
+    },
+    "chatgpt": {
+      "flagship": { "label": "Flagship ($2.5/$10)", "input": 2.5, "output": 10.0 },
+      "mini": { "label": "Mini ($0.15/$0.6)", "input": 0.15, "output": 0.6 }
+    },
+    "claude": {
+      "sonnet": { "label": "Sonnet ($3/$15)", "input": 3.0, "output": 15.0 },
+      "opus": { "label": "Opus ($15/$75)", "input": 15.0, "output": 75.0 },
+      "haiku": { "label": "Haiku ($0.8/$4)", "input": 0.8, "output": 4.0 }
+    }
+  }
+}

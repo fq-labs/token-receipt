@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "TokenReceipt",
+  "version": "0.2.0",
+  "description": "100% local real-time token estimator and equivalent API cost tracker for Gemini, ChatGPT, and Claude.",
+  "content_scripts": [
+    {
+      "matches": [
+        "https://gemini.google.com/*",
+        "https://chatgpt.com/*",
+        "https://claude.ai/*"
+      ],
+      "js": ["content.js"],
+      "css": ["styles.css"],
+      "run_at": "document_idle"
+    }
+  ]
+}

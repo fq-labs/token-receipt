@@ -1,0 +1,30 @@
+# TokenReceipt
+
+A lightweight, 100% local Chrome extension that estimates real-time token usage and equivalent API value across **Gemini**, **ChatGPT**, and **Claude** web interfaces.
+
+AI subscriptions hide actual usage behind vague percentage bars and rolling 5-hour limits. TokenReceipt prints the receipt—showing what your $20/mo plan is actually delivering in equivalent API spend.
+
+## Features
+- **Real-time Token Estimation:** Tracks input/output tokens in the current chat (supports English & CJK).
+- **Equivalent API Value:** Converts usage into USD based on official API rates (switchable tiers per platform).
+- **Rolling 5-Hour Window:** Tracks cumulative usage over the last 5 hours to benchmark against official quota resets.
+- **Draggable & Translucent UI:** Minimalist floating pill that stays out of your way and remembers its position.
+- **100% Local & Private:** Zero backend, zero analytics, zero chat data leaves your browser. The only optional network request is a daily read-only fetch of `pricing.json` from this repo to keep API rates current.
+
+## Installation (Developer Mode)
+1. Download or clone this repository:
+   ```bash
+   git clone https://github.com/fq-labs/token-receipt.git
+   ```
+2. Open Chrome and navigate to `chrome://extensions/`.
+3. Enable **Developer mode** (top right).
+4. Click **Load unpacked** and select the `token-receipt` folder.
+5. Refresh `gemini.google.com`, `chatgpt.com`, or `claude.ai`.
+
+## Notes on Estimation
+- Token counts are lightweight local approximations (~4 chars/token for English, ~1.4 chars/token for CJK).
+- Displayed costs represent **Estimated Base API Value** (visible text only; actual multi-turn context re-reads and caching are not included).
+- Notice an outdated API rate? [Open an issue](https://github.com/fq-labs/token-receipt/issues/new?title=Pricing%20Update%20Request).
+
+## License
+MIT
